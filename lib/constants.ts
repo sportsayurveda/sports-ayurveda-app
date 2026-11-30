@@ -59,6 +59,41 @@ export const CATEGORIES = [
 
 export const SEXES = ['Male', 'Female', 'Other'] as const;
 
+// The eight treatment outcome classifications, exact wording of the reporting template.
+export const OUTCOMES = [
+  'CURED',
+  'PARTIALLY RESPONDED - TREATMENT COMPLETED',
+  'PARTIALLY RESPONDED - TREATMENT COMPLETED; REHABILITATION/FOLLOW-UP REQUIRED',
+  'PARTIALLY RESPONDED - TREATMENT NOT COMPLETED DUE TO PERSONAL REASONS',
+  'NOT AT ALL RESPONDED - TREATMENT COMPLETED',
+  'NOT AT ALL RESPONDED - TREATMENT COMPLETED; REHABILITATION/FOLLO-UP REQUIRED',
+  'NOT AT ALL RESPONDED - TREATMENT NOT COMPLETED DUE TO PERSONAL REASONS',
+  'REFERRED TO KISAR',
+] as const;
+
+export const COMMON_SPORTS = [
+  'Athletics', 'Football', 'Cricket', 'Volleyball', 'Basketball', 'Handball', 'Hockey', 'Kabaddi', 'Kho-Kho',
+  'Badminton', 'Table Tennis', 'Tennis', 'Swimming', 'Boxing', 'Wrestling', 'Judo', 'Taekwondo', 'Karate',
+  'Weightlifting', 'Gymnastics', 'Cycling', 'Rugby', 'Fencing', 'Archery', 'Shooting', 'Rowing', 'Yoga',
+];
+
+// Region headings as they appear on the Injury-wise data sheet
+export const REGION_TITLES: Record<string, string> = {
+  Face: 'FACE',
+  Neck: 'NECK',
+  Shoulder: 'SHOULDER',
+  Elbow: 'ELBOW',
+  'Hand & Wrist': 'HAND & WRIST',
+  'Low Back': 'LOW BACK',
+  'Hip & Groin': 'HIP & GROIN',
+  Thigh: 'THIGH',
+  Knee: 'KNEE',
+  Leg: 'LEG',
+  'Ankle & Foot': 'ANKLE AND FOOT INJURIES',
+  Fracture: 'FRACTURE',
+  'Others if any': 'OTHERS IF ANY',
+};
+
 // Body region -> injury dropdown. Taken from the Injury-wise data sheet taxonomy.
 // "Follow-up" is intentionally not listed here: it is an encounter type in this app.
 export const INJURY_REGIONS: Record<string, string[]> = {

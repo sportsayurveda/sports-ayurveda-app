@@ -42,6 +42,7 @@ export default function Login() {
           {error && <div className="msg err">{error}</div>}
           <button className="btn" disabled={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
         </form>
+        <p className="hint"><a href="/forgot">Forgot password?</a></p>
         <p className="hint">Accounts are created by the State Coordinator.</p>
       </div>
     </div>

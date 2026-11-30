@@ -37,16 +37,16 @@ create table if not exists public.entries (
   entry_date date not null,
   unit_id int not null references public.units(id),
   unit_name text not null default '',
-  doctor text not null,
-  venue text not null,
-  event text not null,
-  sporting_event text not null,
-  patient_name text not null,
-  age smallint not null check (age between 3 and 100),
-  sex text not null check (sex in ('Male', 'Female', 'Other')),
-  op_number text not null,
-  phone text not null check (phone ~ '^[0-9]{10}$'),
-  category text not null check (category in ('State player', 'National player', 'International player', 'Coach')),
+  doctor text,
+  venue text,
+  event text,
+  sporting_event text,
+  patient_name text,
+  age smallint check (age between 3 and 100),
+  sex text check (sex in ('Male', 'Female', 'Other')),
+  op_number text,
+  phone text check (phone ~ '^[0-9]{10}$'),
+  category text check (category in ('State player', 'National player', 'International player', 'College', 'School', 'Other', 'Coach')),
   -- pre_event / post_event conditioning are encounter types, alongside new_case and follow_up
   encounter_type text not null check (encounter_type in ('new_case', 'follow_up', 'pre_event', 'post_event')),
   body_region text,
@@ -62,9 +62,9 @@ create table if not exists public.entries (
   sync_status text not null default 'pending' check (sync_status in ('pending', 'synced', 'error')),
   synced_at timestamptz,
   sync_error text,
-  -- injury fields are required for injury visits and must be empty for conditioning
+  -- nothing is mandatory for injury visits; conditioning entries must carry no injury fields
   constraint injury_fields_match_encounter check (
-    (encounter_type in ('new_case', 'follow_up') and body_region is not null and injury is not null)
+    encounter_type in ('new_case', 'follow_up')
     or
     (encounter_type in ('pre_event', 'post_event') and body_region is null and injury is null and injury_other is null)
   )

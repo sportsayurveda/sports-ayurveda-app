@@ -99,3 +99,27 @@ td.wrap-cell { white-space: normal; min-width: 180px; }
 .stat b { display: block; font-size: 22px; color: var(--green-dark); }
 .stat span { font-size: 12px; color: var(--muted); }
 .center { max-width: 380px; margin: 40px auto; }
+
+/* ---- v2 additions ---- */
+.topbar nav { flex-wrap: wrap; }
+.banner { padding: 8px 14px; font-size: 14px; font-weight: 600; text-align: center; }
+.banner.warn { background: #fef3c7; color: var(--warn); }
+.banner.off { background: #fee4e2; color: var(--err); }
+.list { display: grid; gap: 6px; margin-top: 8px; }
+.listbtn {
+  text-align: left; min-height: 48px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: #fff; cursor: pointer; display: flex; flex-direction: column; gap: 2px; font-size: 15px; color: var(--ink);
+}
+.listbtn span { font-size: 13px; color: var(--muted); }
+.btn.danger { background: var(--err); }
+.btn.alt.danger { background: #fff; color: var(--err); border-color: var(--err); }
+.bar { display: grid; grid-template-columns: minmax(90px, 40%) 1fr 40px; gap: 8px; align-items: center; margin: 5px 0; font-size: 14px; }
+.bar .track { background: var(--green-soft); border-radius: 6px; height: 16px; overflow: hidden; }
+.bar .fill { background: var(--green); height: 100%; }
+.bar .lbl { overflow-wrap: anywhere; }
+.bar .num { text-align: right; font-weight: 700; }
+td.zero { background: #fee4e2; color: var(--err); font-weight: 700; text-align: center; }
+td.some { background: #e6f4ea; color: #14532d; text-align: center; }
+.tiny { font-size: 12px; color: var(--muted); }
+tr.deleted td { opacity: 0.55; text-decoration: line-through; }
+.actions { display: flex; gap: 6px; }

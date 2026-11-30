@@ -1,36 +1,45 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
-import { useRouter } from 'next/navigation';
+import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
 import { getSupabase } from '@/lib/supabase';
 import {
   CATEGORIES,
+  COMMON_SPORTS,
   ENCOUNTERS,
   INJURY_REGIONS,
   OTHER_TREATMENT_CODE,
+  OUTCOMES,
   SEXES,
   SUGGESTED,
   TREATMENTS,
   isConditioning,
   type EncounterType,
 } from '@/lib/constants';
+import { isNetworkError, normalisePhone, todayIST } from '@/lib/format';
+import { enqueue } from '@/lib/offline';
+import { getRecent, pushRecent } from '@/lib/history';
+import type { Entry } from '@/lib/types';
 
-const todayIST = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
 const SESSION_KEY = 'sa_session_v1';
 
-function normalisePhone(raw: string) {
-  let d = raw.replace(/\D/g, '');
-  if (d.length === 12 && d.startsWith('91')) d = d.slice(2);
-  if (d.length === 11 && d.startsWith('0')) d = d.slice(1);
-  return d;
-}
-
 type Msg = { kind: 'ok' | 'warn' | 'err'; text: string } | null;
+type Prev = Pick<Entry, 'patient_name' | 'age' | 'sex' | 'op_number' | 'phone' | 'category' | 'sporting_event' | 'unit_name'>;
 
 export default function EntryPage() {
-  const { session, profile, units, loading } = useAuth();
+  return (
+    <Suspense fallback={<p>Loading…</p>}>
+      <EntryForm />
+    </Suspense>
+  );
+}
+
+function EntryForm() {
+  const { session, profile, units, loading, profileError } = useAuth();
   const router = useRouter();
+  const params = useSearchParams();
+  const editId = params.get('edit');
 
   // Session-level fields: kept between entries so repeat entry is fast.
   const [entryDate, setEntryDate] = useState(todayIST());
@@ -38,10 +47,10 @@ export default function EntryPage() {
   const [doctor, setDoctor] = useState('');
   const [venue, setVenue] = useState('');
   const [eventName, setEventName] = useState('');
+  const [sportingEvent, setSportingEvent] = useState('');
 
   // Per-person fields
   const [encounter, setEncounter] = useState<EncounterType>('new_case');
-  const [sportingEvent, setSportingEvent] = useState('');
   const [name, setName] = useState('');
   const [age, setAge] = useState('');
   const [sex, setSex] = useState('');
@@ -51,6 +60,7 @@ export default function EntryPage() {
   const [region, setRegion] = useState('');
   const [injury, setInjury] = useState('');
   const [injuryOther, setInjuryOther] = useState('');
+  const [outcome, setOutcome] = useState('');
   const [treatments, setTreatments] = useState<number[]>([]);
   const [treatmentOther, setTreatmentOther] = useState('');
   const [remarks, setRemarks] = useState('');
@@ -59,15 +69,32 @@ export default function EntryPage() {
   const [msg, setMsg] = useState<Msg>(null);
   const [savedCount, setSavedCount] = useState(0);
 
+  // "Find a previous participant"
+  const [prevQuery, setPrevQuery] = useState('');
+  const [prevResults, setPrevResults] = useState<Prev[]>([]);
+  const [prevBusy, setPrevBusy] = useState(false);
+  const searchSeq = useRef(0);
+
+  const [recentVenues, setRecentVenues] = useState<string[]>([]);
+  const [recentEvents, setRecentEvents] = useState<string[]>([]);
+  const [recentSports, setRecentSports] = useState<string[]>([]);
+
   const conditioning = isConditioning(encounter);
+  const isEdit = !!editId;
 
   useEffect(() => {
     if (!loading && !session) router.replace('/login');
   }, [loading, session, router]);
 
-  // Restore remembered session fields, then fall back to profile defaults.
   useEffect(() => {
-    if (!profile) return;
+    setRecentVenues(getRecent('venue'));
+    setRecentEvents(getRecent('event'));
+    setRecentSports(getRecent('sport'));
+  }, []);
+
+  // Restore remembered session fields (new entries only), then fall back to profile defaults.
+  useEffect(() => {
+    if (!profile || editId) return;
     let saved: Record<string, string> = {};
     try {
       saved = JSON.parse(localStorage.getItem(SESSION_KEY) || '{}');
@@ -77,28 +104,107 @@ export default function EntryPage() {
     setDoctor(saved.doctor || profile.full_name || '');
     setVenue(saved.venue || '');
     setEventName(saved.eventName || '');
-  }, [profile]);
+    setSportingEvent(saved.sportingEvent || '');
+  }, [profile, editId]);
 
   useEffect(() => {
-    if (!profile) return;
+    if (!profile || editId) return;
     try {
       localStorage.setItem(
         SESSION_KEY,
-        JSON.stringify({ date: entryDate, unitId: String(unitId), doctor, venue, eventName })
+        JSON.stringify({ date: entryDate, unitId: String(unitId), doctor, venue, eventName, sportingEvent })
       );
     } catch {}
-  }, [profile, entryDate, unitId, doctor, venue, eventName]);
+  }, [profile, editId, entryDate, unitId, doctor, venue, eventName, sportingEvent]);
+
+  // Load an entry for editing
+  useEffect(() => {
+    if (!editId || !session) return;
+    (async () => {
+      const { data, error } = await getSupabase().from('entries').select('*').eq('id', editId).maybeSingle();
+      if (error || !data) {
+        setMsg({ kind: 'err', text: error?.message || 'This entry could not be found, or you can no longer edit it.' });
+        return;
+      }
+      const e = data as Entry;
+      setEntryDate(e.entry_date);
+      setUnitId(e.unit_id);
+      setDoctor(e.doctor ?? '');
+      setVenue(e.venue ?? '');
+      setEventName(e.event ?? '');
+      setSportingEvent(e.sporting_event ?? '');
+      setEncounter(e.encounter_type as EncounterType);
+      setName(e.patient_name ?? '');
+      setAge(e.age != null ? String(e.age) : '');
+      setSex(e.sex ?? '');
+      setOpNumber(e.op_number ?? '');
+      setPhone(e.phone ?? '');
+      setCategory(e.category ?? '');
+      setRegion(e.body_region ?? '');
+      setInjury(e.injury ?? '');
+      setInjuryOther(e.injury_other ?? '');
+      setOutcome(e.outcome ?? '');
+      setTreatments(e.treatments ?? []);
+      setTreatmentOther(e.treatment_other ?? '');
+      setRemarks(e.remarks ?? '');
+    })();
+  }, [editId, session]);
+
+  // Search earlier entries (only what this login is allowed to see)
+  useEffect(() => {
+    const q = prevQuery.replace(/[,()%*\\]/g, ' ').trim();
+    if (q.length < 2 || isEdit) {
+      setPrevResults([]);
+      return;
+    }
+    const seq = ++searchSeq.current;
+    const t = setTimeout(async () => {
+      setPrevBusy(true);
+      const { data } = await getSupabase()
+        .from('entries')
+        .select('patient_name, age, sex, op_number, phone, category, sporting_event, unit_name')
+        .or(`patient_name.ilike.%${q}%,op_number.ilike.%${q}%,phone.ilike.%${q}%`)
+        .order('created_at', { ascending: false })
+        .limit(30);
+      if (seq !== searchSeq.current) return;
+      const seen = new Set<string>();
+      const uniq: Prev[] = [];
+      ((data as Prev[]) ?? []).forEach((r) => {
+        const k = `${r.op_number ?? ''}|${(r.patient_name ?? '').toLowerCase()}|${r.phone ?? ''}`;
+        if (!seen.has(k)) {
+          seen.add(k);
+          uniq.push(r);
+        }
+      });
+      setPrevResults(uniq.slice(0, 6));
+      setPrevBusy(false);
+    }, 300);
+    return () => clearTimeout(t);
+  }, [prevQuery, isEdit]);
+
+  function usePrevious(p: Prev) {
+    setName(p.patient_name ?? '');
+    setAge(p.age != null ? String(p.age) : '');
+    setSex(p.sex ?? '');
+    setOpNumber(p.op_number ?? '');
+    setPhone(p.phone ?? '');
+    setCategory(p.category ?? '');
+    if (p.sporting_event) setSportingEvent(p.sporting_event);
+    setPrevQuery('');
+    setPrevResults([]);
+    setMsg({ kind: 'ok', text: 'Details filled in. Choose what was done this time; use "Follow-up" for a repeat visit.' });
+  }
 
   const canPickUnit = profile?.role === 'coordinator';
   const injuries = region ? INJURY_REGIONS[region] ?? [] : [];
   const needsInjuryText = !conditioning && (injury === 'Others' || region === 'Others if any');
 
   function changeEncounter(next: EncounterType) {
-    // Switching between injury visit and conditioning resets the fields that mean different things.
     if (isConditioning(next) !== conditioning) {
       setRegion('');
       setInjury('');
       setInjuryOther('');
+      setOutcome('');
       setTreatments([]);
       setTreatmentOther('');
     }
@@ -116,8 +222,8 @@ export default function EntryPage() {
     setTreatments((cur) => (cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code].sort((a, b) => a - b)));
   }
 
-  // Nothing is mandatory except what the database needs to file the entry under a unit.
-  // Values that ARE typed must be sensible (age number, 10-digit phone), otherwise leave them blank.
+  // Nothing is mandatory except the unit (every entry must belong to one).
+  // Values that are typed must be sensible; otherwise leave them blank.
   function validate(): string | null {
     if (!unitId) return 'Select the unit.';
     if (age) {
@@ -130,20 +236,8 @@ export default function EntryPage() {
     return null;
   }
 
-  async function submit(e: FormEvent) {
-    e.preventDefault();
-    setMsg(null);
-    const problem = validate();
-    if (problem) {
-      setMsg({ kind: 'err', text: problem });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
-    setBusy(true);
-    const sb = getSupabase();
-    const id = crypto.randomUUID();
-    const row = {
-      id,
+  function buildRow() {
+    return {
       entry_date: entryDate || todayIST(),
       unit_id: Number(unitId),
       doctor: doctor.trim() || null,
@@ -159,21 +253,15 @@ export default function EntryPage() {
       encounter_type: encounter,
       body_region: conditioning ? null : region || null,
       injury: conditioning ? null : injury || null,
-      injury_other: !conditioning && needsInjuryText ? injuryOther.trim() : null,
+      injury_other: !conditioning && needsInjuryText && injuryOther.trim() ? injuryOther.trim() : null,
+      outcome: conditioning ? null : outcome || null,
       treatments,
       treatment_other: treatments.includes(OTHER_TREATMENT_CODE) && treatmentOther.trim() ? treatmentOther.trim() : null,
       remarks: remarks.trim() || null,
     };
-    const { error } = await sb.from('entries').insert(row);
-    if (error) {
-      setBusy(false);
-      setMsg({ kind: 'err', text: 'Not saved: ' + error.message });
-      window.scrollTo({ top: 0, behavior: 'smooth' });
-      return;
-    }
+  }
 
-    // Saved in Supabase. Push to Google Sheets; failure here never loses the entry.
-    let synced = false;
+  async function pushToSheet(sb: ReturnType<typeof getSupabase>, id: string) {
     try {
       const token = (await sb.auth.getSession()).data.session?.access_token;
       const res = await fetch('/api/sync', {
@@ -182,15 +270,109 @@ export default function EntryPage() {
         body: JSON.stringify({ ids: [id] }),
       });
       const j = await res.json().catch(() => ({}));
-      synced = res.ok && j.synced > 0;
-    } catch {}
+      return res.ok && j.synced > 0;
+    } catch {
+      return false;
+    }
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setMsg(null);
+    const problem = validate();
+    if (problem) {
+      setMsg({ kind: 'err', text: problem });
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setBusy(true);
+    const sb = getSupabase();
+    const row = buildRow();
+
+    // ---- editing an existing entry ----
+    if (isEdit && editId) {
+      const { data, error } = await sb.from('entries').update(row).eq('id', editId).select('id');
+      if (error || !data || data.length === 0) {
+        setBusy(false);
+        setMsg({
+          kind: 'err',
+          text: error ? 'Not saved: ' + error.message : 'Not saved. Doctors can edit an entry only within 7 days of entering it. Ask the State Coordinator.',
+        });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      await pushToSheet(sb, editId);
+      router.push('/entries');
+      return;
+    }
+
+    // ---- new entry ----
+    // Warn (not block) if the same OP number was already entered today for this unit and type.
+    if (row.op_number && navigator.onLine) {
+      try {
+        const { count } = await sb
+          .from('entries')
+          .select('id', { count: 'exact', head: true })
+          .eq('op_number', row.op_number)
+          .eq('entry_date', row.entry_date)
+          .eq('unit_id', row.unit_id)
+          .eq('encounter_type', row.encounter_type);
+        if (count && count > 0) {
+          const ok = window.confirm(
+            `OP number ${row.op_number} has already been entered on this date as "${
+              ENCOUNTERS.find((x) => x.value === encounter)?.label
+            }". Save again anyway?`
+          );
+          if (!ok) {
+            setBusy(false);
+            return;
+          }
+        }
+      } catch {}
+    }
+
+    pushRecent('venue', venue);
+    pushRecent('event', eventName);
+    pushRecent('sport', sportingEvent);
+    setRecentVenues(getRecent('venue'));
+    setRecentEvents(getRecent('event'));
+    setRecentSports(getRecent('sport'));
+
+    const id = crypto.randomUUID();
+    const full = { id, ...row };
+    let saved = false;
+    let queued = false;
+
+    if (navigator.onLine) {
+      const { error } = await sb.from('entries').insert(full);
+      if (!error) saved = true;
+      else if (isNetworkError(error)) {
+        enqueue(full);
+        queued = true;
+      } else {
+        setBusy(false);
+        setMsg({ kind: 'err', text: 'Not saved: ' + error.message });
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    } else {
+      enqueue(full);
+      queued = true;
+    }
+
+    const who = name.trim() ? `: ${name.trim()}` : '';
+    if (saved) {
+      const synced = await pushToSheet(sb, id);
+      setMsg(
+        synced
+          ? { kind: 'ok', text: `Saved${who}. Ready for the next entry.` }
+          : { kind: 'warn', text: `Saved${who}. Google Sheet sync is pending; it will retry automatically, or use "Retry sync" on the Entries page.` }
+      );
+    } else if (queued) {
+      setMsg({ kind: 'warn', text: `No connection. Saved on this phone${who}. It uploads automatically when you are back online.` });
+    }
 
     setSavedCount((c) => c + 1);
-    setMsg(
-      synced
-        ? { kind: 'ok', text: `Saved${name.trim() ? ': ' + name.trim() : ''}. Ready for the next entry.` }
-        : { kind: 'warn', text: `Saved${name.trim() ? ': ' + name.trim() : ''}. Google Sheet sync is pending; use "Retry sync" on the Entries page.` }
-    );
     // Reset per-person fields, keep date / unit / doctor / venue / event / sporting event.
     setName('');
     setAge('');
@@ -201,6 +383,7 @@ export default function EntryPage() {
     setRegion('');
     setInjury('');
     setInjuryOther('');
+    setOutcome('');
     setTreatments([]);
     setTreatmentOther('');
     setRemarks('');
@@ -213,13 +396,44 @@ export default function EntryPage() {
     return (
       <div className="msg err">
         Your account has no profile yet. Ask the State Coordinator to set up your unit.
+        {profileError && <div style={{ fontWeight: 400, marginTop: 6 }}>Details: {profileError}</div>}
       </div>
     );
 
+  const sportOptions = Array.from(new Set([...recentSports, ...COMMON_SPORTS]));
+
   return (
     <form onSubmit={submit} noValidate>
+      {isEdit && <div className="msg warn">Editing an existing entry. Changes are recorded in the audit log.</div>}
       {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
       {savedCount > 0 && <p className="hint">{savedCount} saved in this session.</p>}
+
+      {!isEdit && (
+        <div className="card">
+          <h2>Find a previous participant</h2>
+          <input
+            value={prevQuery}
+            onChange={(e) => setPrevQuery(e.target.value)}
+            placeholder="Type name, OP number or phone"
+            autoComplete="off"
+            aria-label="Search previous participants"
+          />
+          {prevBusy && <p className="hint">Searching…</p>}
+          {prevResults.length > 0 && (
+            <div className="list">
+              {prevResults.map((p, i) => (
+                <button type="button" key={i} className="listbtn" onClick={() => usePrevious(p)}>
+                  <b>{p.patient_name || '(no name)'}</b>
+                  <span>
+                    {[p.age, p.sex, p.op_number && `OP ${p.op_number}`, p.sporting_event, p.unit_name].filter(Boolean).join(' · ')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+          <p className="hint">Optional. Fills in name, age, sex, OP number, phone and level for a repeat visit.</p>
+        </div>
+      )}
 
       <div className="card">
         <h2>1. What was done?</h2>
@@ -236,9 +450,7 @@ export default function EntryPage() {
             </button>
           ))}
         </div>
-        {conditioning && (
-          <p className="hint">Conditioning is an encounter type, not a treatment. Injury fields are hidden.</p>
-        )}
+        {conditioning && <p className="hint">Conditioning is an encounter type, not a treatment. Injury fields are hidden.</p>}
       </div>
 
       <div className="card">
@@ -263,18 +475,21 @@ export default function EntryPage() {
           </div>
           <div>
             <label htmlFor="venue">Venue</label>
-            <input id="venue" value={venue} onChange={(e) => setVenue(e.target.value)} autoComplete="off" />
+            <input id="venue" list="venues" value={venue} onChange={(e) => setVenue(e.target.value)} autoComplete="off" />
+            <datalist id="venues">{recentVenues.map((v) => <option key={v} value={v} />)}</datalist>
           </div>
           <div>
             <label htmlFor="event">Event (meet / camp)</label>
-            <input id="event" value={eventName} onChange={(e) => setEventName(e.target.value)} autoComplete="off" />
+            <input id="event" list="events" value={eventName} onChange={(e) => setEventName(e.target.value)} autoComplete="off" />
+            <datalist id="events">{recentEvents.map((v) => <option key={v} value={v} />)}</datalist>
           </div>
           <div>
             <label htmlFor="sport">Sporting event</label>
-            <input id="sport" value={sportingEvent} onChange={(e) => setSportingEvent(e.target.value)} placeholder="e.g. Athletics, Football" autoComplete="off" />
+            <input id="sport" list="sports" value={sportingEvent} onChange={(e) => setSportingEvent(e.target.value)} placeholder="e.g. Athletics, Football" autoComplete="off" />
+            <datalist id="sports">{sportOptions.map((v) => <option key={v} value={v} />)}</datalist>
           </div>
         </div>
-        <p className="hint">Date, unit, doctor, venue and event are remembered for the next entry.</p>
+        {!isEdit && <p className="hint">Date, unit, doctor, venue, event and sporting event are remembered for the next entry.</p>}
       </div>
 
       <div className="card">
@@ -346,6 +561,16 @@ export default function EntryPage() {
               <input id="iother" value={injuryOther} onChange={(e) => setInjuryOther(e.target.value)} />
             </div>
           )}
+          <div style={{ marginTop: 12 }}>
+            <label htmlFor="outcome">Treatment outcome</label>
+            <select id="outcome" value={outcome} onChange={(e) => setOutcome(e.target.value)}>
+              <option value="">Not decided yet</option>
+              {OUTCOMES.map((o) => (
+                <option key={o} value={o}>{o}</option>
+              ))}
+            </select>
+            <p className="hint">Leave blank until the outcome is known; you can edit the entry later. It is never filled in automatically.</p>
+          </div>
           {encounter === 'follow_up' && (
             <p className="hint">Follow-up: choose the region and injury being followed up. It is counted as a follow-up, not a new injury.</p>
           )}
@@ -394,7 +619,12 @@ export default function EntryPage() {
         <textarea id="remarks" value={remarks} onChange={(e) => setRemarks(e.target.value)} />
       </div>
 
-      <button className="btn" disabled={busy}>{busy ? 'Saving…' : 'Save entry'}</button>
+      <button className="btn" disabled={busy}>{busy ? 'Saving…' : isEdit ? 'Save changes' : 'Save entry'}</button>
+      {isEdit && (
+        <button type="button" className="btn alt" style={{ marginTop: 10 }} onClick={() => router.push('/entries')}>
+          Cancel
+        </button>
+      )}
     </form>
   );
 }

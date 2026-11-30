@@ -18,7 +18,9 @@ var SHEET_NAME = 'Entries';
 var HEADERS = [
   'id', 'entry_date', 'unit', 'doctor', 'venue', 'event', 'sporting_event', 'patient_name', 'age', 'sex',
   'op_number', 'phone', 'category', 'encounter', 'body_region', 'injury', 'injury_other',
-  'treatments', 'treatment_other', 'remarks', 'created_at'
+  'treatments', 'treatment_other', 'remarks', 'created_at',
+  // added in v2 (kept at the end so existing rows stay aligned)
+  'outcome', 'deleted', 'updated_at'
 ];
 // Columns forced to text so leading zeros / formats are kept.
 var TEXT_COLS = ['op_number', 'phone'];
@@ -37,7 +39,7 @@ function setup() {
   var sum = ss.getSheetByName('Summary') || ss.insertSheet('Summary');
   sum.clear();
   sum.getRange('A1').setFormula(
-    "=QUERY(" + SHEET_NAME + "!A:U,\"select C, count(A) where A is not null and A <> 'id' group by C pivot N\",1)"
+    "=QUERY(" + SHEET_NAME + "!A:X,\"select C, count(A) where A is not null and A <> 'id' group by C pivot N\",1)"
   );
 }
 

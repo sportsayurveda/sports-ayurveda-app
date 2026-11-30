@@ -1,0 +1,14 @@
+{
+  "name": "Kerala Sports Ayurveda – Daily Data",
+  "short_name": "SA Data",
+  "description": "Daily data collection for Sports Ayurveda units in Kerala",
+  "start_url": "/entry",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f5f8f6",
+  "theme_color": "#1f6f4a",
+  "icons": [
+    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
