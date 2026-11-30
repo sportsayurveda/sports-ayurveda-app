@@ -116,24 +116,16 @@ export default function EntryPage() {
     setTreatments((cur) => (cur.includes(code) ? cur.filter((c) => c !== code) : [...cur, code].sort((a, b) => a - b)));
   }
 
+  // Nothing is mandatory except what the database needs to file the entry under a unit.
+  // Values that ARE typed must be sensible (age number, 10-digit phone), otherwise leave them blank.
   function validate(): string | null {
-    if (!entryDate) return 'Date is required.';
     if (!unitId) return 'Select the unit.';
-    if (!doctor.trim()) return 'Doctor name is required.';
-    if (!venue.trim()) return 'Venue is required.';
-    if (!eventName.trim()) return 'Event is required.';
-    if (!sportingEvent.trim()) return 'Sporting event is required.';
-    if (!name.trim()) return 'Name is required.';
-    const a = Number(age);
-    if (!age || !Number.isInteger(a) || a < 3 || a > 100) return 'Enter a valid age (3–100).';
-    if (!sex) return 'Select sex.';
-    if (!opNumber.trim()) return 'OP number is required.';
-    if (!/^\d{10}$/.test(normalisePhone(phone))) return 'Enter a 10-digit phone number.';
-    if (!category) return 'Select player category or coach.';
-    if (!conditioning) {
-      if (!region) return 'Select the body region.';
-      if (!injury) return 'Select the type of injury.';
-      if (needsInjuryText && !injuryOther.trim()) return 'Describe the injury for "Others".';
+    if (age) {
+      const a = Number(age);
+      if (!Number.isInteger(a) || a < 3 || a > 100) return 'Age should be a number from 3 to 100, or leave it blank.';
+    }
+    if (phone.trim() && !/^\d{10}$/.test(normalisePhone(phone))) {
+      return 'Phone number should be 10 digits, or leave it blank.';
     }
     return null;
   }
@@ -152,21 +144,21 @@ export default function EntryPage() {
     const id = crypto.randomUUID();
     const row = {
       id,
-      entry_date: entryDate,
+      entry_date: entryDate || todayIST(),
       unit_id: Number(unitId),
-      doctor: doctor.trim(),
-      venue: venue.trim(),
-      event: eventName.trim(),
-      sporting_event: sportingEvent.trim(),
-      patient_name: name.trim(),
-      age: Number(age),
-      sex,
-      op_number: opNumber.trim(),
-      phone: normalisePhone(phone),
-      category,
+      doctor: doctor.trim() || null,
+      venue: venue.trim() || null,
+      event: eventName.trim() || null,
+      sporting_event: sportingEvent.trim() || null,
+      patient_name: name.trim() || null,
+      age: age ? Number(age) : null,
+      sex: sex || null,
+      op_number: opNumber.trim() || null,
+      phone: phone.trim() ? normalisePhone(phone) : null,
+      category: category || null,
       encounter_type: encounter,
-      body_region: conditioning ? null : region,
-      injury: conditioning ? null : injury,
+      body_region: conditioning ? null : region || null,
+      injury: conditioning ? null : injury || null,
       injury_other: !conditioning && needsInjuryText ? injuryOther.trim() : null,
       treatments,
       treatment_other: treatments.includes(OTHER_TREATMENT_CODE) && treatmentOther.trim() ? treatmentOther.trim() : null,
@@ -196,8 +188,8 @@ export default function EntryPage() {
     setSavedCount((c) => c + 1);
     setMsg(
       synced
-        ? { kind: 'ok', text: `Saved: ${name.trim()}. Ready for the next entry.` }
-        : { kind: 'warn', text: `Saved: ${name.trim()}. Google Sheet sync is pending; use "Retry sync" on the Entries page.` }
+        ? { kind: 'ok', text: `Saved${name.trim() ? ': ' + name.trim() : ''}. Ready for the next entry.` }
+        : { kind: 'warn', text: `Saved${name.trim() ? ': ' + name.trim() : ''}. Google Sheet sync is pending; use "Retry sync" on the Entries page.` }
     );
     // Reset per-person fields, keep date / unit / doctor / venue / event / sporting event.
     setName('');
@@ -253,11 +245,11 @@ export default function EntryPage() {
         <h2>2. Session details</h2>
         <div className="grid two">
           <div>
-            <label htmlFor="date">Date <span className="req">*</span></label>
+            <label htmlFor="date">Date</label>
             <input id="date" type="date" value={entryDate} max={todayIST()} onChange={(e) => setEntryDate(e.target.value)} />
           </div>
           <div>
-            <label htmlFor="unit">Unit <span className="req">*</span></label>
+            <label htmlFor="unit">Unit</label>
             <select id="unit" value={unitId} disabled={!canPickUnit} onChange={(e) => setUnitId(Number(e.target.value))}>
               <option value="">Select unit</option>
               {units.map((u) => (
@@ -266,19 +258,19 @@ export default function EntryPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="doctor">Doctor <span className="req">*</span></label>
+            <label htmlFor="doctor">Doctor</label>
             <input id="doctor" value={doctor} onChange={(e) => setDoctor(e.target.value)} autoComplete="off" />
           </div>
           <div>
-            <label htmlFor="venue">Venue <span className="req">*</span></label>
+            <label htmlFor="venue">Venue</label>
             <input id="venue" value={venue} onChange={(e) => setVenue(e.target.value)} autoComplete="off" />
           </div>
           <div>
-            <label htmlFor="event">Event (meet / camp) <span className="req">*</span></label>
+            <label htmlFor="event">Event (meet / camp)</label>
             <input id="event" value={eventName} onChange={(e) => setEventName(e.target.value)} autoComplete="off" />
           </div>
           <div>
-            <label htmlFor="sport">Sporting event <span className="req">*</span></label>
+            <label htmlFor="sport">Sporting event</label>
             <input id="sport" value={sportingEvent} onChange={(e) => setSportingEvent(e.target.value)} placeholder="e.g. Athletics, Football" autoComplete="off" />
           </div>
         </div>
@@ -289,15 +281,15 @@ export default function EntryPage() {
         <h2>3. Participant</h2>
         <div className="grid two">
           <div>
-            <label htmlFor="name">Name <span className="req">*</span></label>
+            <label htmlFor="name">Name</label>
             <input id="name" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </div>
           <div>
-            <label htmlFor="age">Age <span className="req">*</span></label>
+            <label htmlFor="age">Age</label>
             <input id="age" type="number" inputMode="numeric" min={3} max={100} value={age} onChange={(e) => setAge(e.target.value)} />
           </div>
           <div>
-            <label htmlFor="sex">Sex <span className="req">*</span></label>
+            <label htmlFor="sex">Sex</label>
             <select id="sex" value={sex} onChange={(e) => setSex(e.target.value)}>
               <option value="">Select</option>
               {SEXES.map((s) => (
@@ -306,7 +298,7 @@ export default function EntryPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="cat">Player level / coach <span className="req">*</span></label>
+            <label htmlFor="cat">Player level / coach</label>
             <select id="cat" value={category} onChange={(e) => setCategory(e.target.value)}>
               <option value="">Select</option>
               {CATEGORIES.map((c) => (
@@ -315,11 +307,11 @@ export default function EntryPage() {
             </select>
           </div>
           <div>
-            <label htmlFor="op">OP number <span className="req">*</span></label>
+            <label htmlFor="op">OP number</label>
             <input id="op" value={opNumber} onChange={(e) => setOpNumber(e.target.value)} autoComplete="off" />
           </div>
           <div>
-            <label htmlFor="phone">Phone number <span className="req">*</span></label>
+            <label htmlFor="phone">Phone number</label>
             <input id="phone" type="tel" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="10 digits" autoComplete="off" />
           </div>
         </div>
@@ -330,7 +322,7 @@ export default function EntryPage() {
           <h2>4. Injury</h2>
           <div className="grid two">
             <div>
-              <label htmlFor="region">Body region <span className="req">*</span></label>
+              <label htmlFor="region">Body region</label>
               <select id="region" value={region} onChange={(e) => changeRegion(e.target.value)}>
                 <option value="">Select region</option>
                 {Object.keys(INJURY_REGIONS).map((r) => (
@@ -339,7 +331,7 @@ export default function EntryPage() {
               </select>
             </div>
             <div>
-              <label htmlFor="injury">Type of injury <span className="req">*</span></label>
+              <label htmlFor="injury">Type of injury</label>
               <select id="injury" value={injury} disabled={!region} onChange={(e) => setInjury(e.target.value)}>
                 <option value="">{region ? 'Select injury' : 'Choose region first'}</option>
                 {injuries.map((i) => (
@@ -350,7 +342,7 @@ export default function EntryPage() {
           </div>
           {needsInjuryText && (
             <div style={{ marginTop: 12 }}>
-              <label htmlFor="iother">Describe the injury <span className="req">*</span></label>
+              <label htmlFor="iother">Describe the injury</label>
               <input id="iother" value={injuryOther} onChange={(e) => setInjuryOther(e.target.value)} />
             </div>
           )}
