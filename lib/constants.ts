@@ -51,6 +51,9 @@ export const CATEGORIES = [
   'State player',
   'National player',
   'International player',
+  'College',
+  'School',
+  'Other',
   'Coach',
 ] as const;
 
