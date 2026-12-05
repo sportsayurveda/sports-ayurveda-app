@@ -11,6 +11,7 @@ export default function Nav() {
 
   const links: [string, string][] = [
     ['/entry', 'New entry'],
+    ['/scan', 'Scan register'],
     ['/entries', 'Entries'],
     ['/dashboard', 'Dashboard'],
     ['/reports', 'Reports'],
