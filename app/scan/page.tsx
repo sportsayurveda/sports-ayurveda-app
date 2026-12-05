@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
 import { getSupabase } from '@/lib/supabase';
@@ -97,6 +97,8 @@ export default function ScanPage() {
   const [saving, setSaving] = useState(false);
   const [msg, setMsg] = useState<{ kind: 'ok' | 'warn' | 'err'; text: string } | null>(null);
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const camRef = useRef<HTMLInputElement>(null);
+  const galRef = useRef<HTMLInputElement>(null);
   const [layoutNotes, setLayoutNotes] = useState<string[]>([]);
 
   useEffect(() => {
@@ -326,8 +328,13 @@ export default function ScanPage() {
 
       <div className="card">
         <h2>Photos ({pages.length}/6)</h2>
-        <input type="file" accept="image/*" capture="environment" multiple onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} aria-label="Take or choose register photos" />
-        <p className="hint">Take a photo or choose from the gallery. One photo per page; up to 6 at a time.</p>
+        <div style={{ display: 'grid', gap: 10 }}>
+          <button type="button" className="btn alt" onClick={() => camRef.current?.click()}>📷 Take photo</button>
+          <button type="button" className="btn alt" onClick={() => galRef.current?.click()}>🖼️ Choose from gallery / files</button>
+        </div>
+        <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} aria-label="Take a register photo with the camera" />
+        <input ref={galRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addPhotos(e.target.files); e.target.value = ''; }} aria-label="Choose register photos from the gallery" />
+        <p className="hint">Use “Take photo” for the camera or “Choose from gallery” for saved photos (you can pick several). One photo per page; up to 6 at a time.</p>
         {pages.map((p, i) => (
           <div key={i} className="row" style={{ margin: '8px 0' }}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
