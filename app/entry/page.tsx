@@ -1,6 +1,7 @@
 'use client';
 
 import { Suspense, useEffect, useRef, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { useAuth } from '@/components/AuthProvider';
 import { getSupabase } from '@/lib/supabase';
@@ -20,12 +21,14 @@ import {
 import { isNetworkError, normalisePhone, todayIST } from '@/lib/format';
 import { enqueue } from '@/lib/offline';
 import { getRecent, pushRecent } from '@/lib/history';
+import { toJpeg } from '@/lib/imageShrink';
+import type { CleanRow } from '@/lib/scanSchema';
 import type { Entry } from '@/lib/types';
 
 const SESSION_KEY = 'sa_session_v1';
 
 type Msg = { kind: 'ok' | 'warn' | 'err'; text: string } | null;
-type Prev = Pick<Entry, 'patient_name' | 'age' | 'sex' | 'op_number' | 'phone' | 'category' | 'sporting_event' | 'unit_name'>;
+type Prev = Pick<Entry, 'patient_name' | 'age' | 'sex' | 'op_number' | 'phone' | 'category' | 'sporting_event' | 'unit_name' | 'participant_code'>;
 
 export default function EntryPage() {
   return (
@@ -73,6 +76,16 @@ function EntryForm() {
   const [prevQuery, setPrevQuery] = useState('');
   const [prevResults, setPrevResults] = useState<Prev[]>([]);
   const [prevBusy, setPrevBusy] = useState(false);
+  const [cardBusy, setCardBusy] = useState(false);
+  const [cardPhotos, setCardPhotos] = useState<string[]>([]);
+  const [cardVisits, setCardVisits] = useState<CleanRow[]>([]);
+  const [cardPatient, setCardPatient] = useState<CleanRow | null>(null);
+  const [cardSaved, setCardSaved] = useState<Set<string>>(new Set());
+  const [cardPick, setCardPick] = useState(0);
+  const [participantCode, setParticipantCode] = useState('');
+  const [savedCode, setSavedCode] = useState<{ code: string; name: string } | null>(null);
+  const camRef = useRef<HTMLInputElement>(null);
+  const galRef = useRef<HTMLInputElement>(null);
   const searchSeq = useRef(0);
 
   const [recentVenues, setRecentVenues] = useState<string[]>([]);
@@ -162,15 +175,15 @@ function EntryForm() {
       setPrevBusy(true);
       const { data } = await getSupabase()
         .from('entries')
-        .select('patient_name, age, sex, op_number, phone, category, sporting_event, unit_name')
-        .or(`patient_name.ilike.%${q}%,op_number.ilike.%${q}%,phone.ilike.%${q}%`)
+        .select('patient_name, age, sex, op_number, phone, category, sporting_event, unit_name, participant_code')
+        .or(`patient_name.ilike.%${q}%,op_number.ilike.%${q}%,phone.ilike.%${q}%,participant_code.ilike.%${q}%`)
         .order('created_at', { ascending: false })
         .limit(30);
       if (seq !== searchSeq.current) return;
       const seen = new Set<string>();
       const uniq: Prev[] = [];
       ((data as Prev[]) ?? []).forEach((r) => {
-        const k = `${r.op_number ?? ''}|${(r.patient_name ?? '').toLowerCase()}|${r.phone ?? ''}`;
+        const k = `${r.participant_code ?? ''}|${r.op_number ?? ''}|${(r.patient_name ?? '').toLowerCase()}|${r.phone ?? ''}`;
         if (!seen.has(k)) {
           seen.add(k);
           uniq.push(r);
@@ -189,10 +202,113 @@ function EntryForm() {
     setOpNumber(p.op_number ?? '');
     setPhone(p.phone ?? '');
     setCategory(p.category ?? '');
+    setParticipantCode(p.participant_code ?? '');
     if (p.sporting_event) setSportingEvent(p.sporting_event);
     setPrevQuery('');
     setPrevResults([]);
-    setMsg({ kind: 'ok', text: 'Details filled in. Choose what was done this time; use "Follow-up" for a repeat visit.' });
+    setMsg({ kind: 'ok', text: `Details filled in${p.participant_code ? ` (ID ${p.participant_code})` : ''}. Choose what was done this time; use "Follow-up" for a repeat visit.` });
+  }
+
+  // Fills the form from one visit read off the OP card. Nothing is saved: the doctor checks and presses Save.
+  function applyVisit(r: CleanRow, p: CleanRow, extra?: string) {
+    if (p.participant_code) setParticipantCode(p.participant_code);
+    if (p.patient_name) setName(p.patient_name);
+    if (p.age != null) setAge(String(p.age));
+    if (p.sex) setSex(p.sex);
+    if (p.op_number) setOpNumber(p.op_number);
+    if (p.phone) setPhone(p.phone);
+    if (p.category) setCategory(p.category);
+    if (r.sporting_event || p.sporting_event) setSportingEvent((r.sporting_event || p.sporting_event) as string);
+    setEntryDate(r.entry_date || todayIST());
+    const enc = (r.encounter_type as EncounterType) || null;
+    const cond = enc ? isConditioning(enc) : false;
+    // start the visit part of the form clean, then fill it
+    setRegion(''); setInjury(''); setInjuryOther(''); setOutcome(''); setTreatments([]); setTreatmentOther(''); setRemarks('');
+    if (enc) setEncounter(enc);
+    if (!cond) {
+      if (r.body_region) setRegion(r.body_region);
+      if (r.injury) setInjury(r.injury);
+      if (r.injury_other) setInjuryOther(r.injury_other);
+      if (r.outcome) setOutcome(r.outcome);
+    }
+    if (r.treatments?.length) setTreatments(r.treatments);
+    if (r.treatment_other) setTreatmentOther(r.treatment_other);
+    if (r.remarks) setRemarks(r.remarks);
+    setMsg({
+      kind: r.uncertain || p.uncertain ? 'warn' : 'ok',
+      text:
+        'The form is filled in from the card' + (p.participant_code ? ` (ID ${p.participant_code} found on the card)` : '') +
+        '. Check every box against the card, then press Save.' +
+        (extra ? ` ${extra}` : '') +
+        (r.note ? ` Note: ${r.note}` : ''),
+    });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  async function addCardPhotos(files: FileList | null) {
+    if (!files || !files.length) return;
+    const room = 2 - cardPhotos.length;
+    if (room <= 0) return setMsg({ kind: 'err', text: 'A card can have at most 2 photos (front and back).' });
+    const added: string[] = [];
+    for (const f of Array.from(files).slice(0, room)) {
+      try {
+        added.push(await toJpeg(f));
+      } catch (e) {
+        setMsg({ kind: 'err', text: (e as Error).message });
+      }
+    }
+    setCardPhotos((c) => [...c, ...added].slice(0, 2));
+  }
+
+  async function readCard() {
+    if (!cardPhotos.length) return;
+    setCardBusy(true);
+    setMsg(null);
+    try {
+      const token = (await getSupabase().auth.getSession()).data.session?.access_token;
+      const res = await fetch('/api/scan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+        body: JSON.stringify({ images: cardPhotos, mode: 'card' }),
+      });
+      const j = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(j.error || `Failed (${res.status})`);
+      const visits = ((j.rows ?? []) as CleanRow[]).filter(Boolean);
+      if (!visits.length) throw new Error('Nothing could be read from this card. Try a clearer, flatter photo.');
+
+      // Which dates are already entered for this OP number?
+      const saved = new Set<string>();
+      const op = visits.find((v) => v.op_number)?.op_number;
+      if (op) {
+        try {
+          const { data } = await getSupabase().from('entries').select('entry_date').eq('op_number', op).is('deleted_at', null);
+          (data ?? []).forEach((d: { entry_date: string }) => saved.add(d.entry_date));
+        } catch {}
+      }
+      const patient: CleanRow = { ...visits[0], ...Object.fromEntries(Object.entries(visits[visits.length - 1]).filter(([k, v]) => ['patient_name', 'age', 'sex', 'op_number', 'phone', 'participant_code'].includes(k) && v)) } as CleanRow;
+      const today = todayIST();
+      // default: the visit dated today; else the newest visit that is not already entered; else the newest
+      let pick = visits.findIndex((v) => v.entry_date === today);
+      if (pick < 0) {
+        for (let i = visits.length - 1; i >= 0; i--) {
+          if (!visits[i].entry_date || !saved.has(visits[i].entry_date as string)) { pick = i; break; }
+        }
+      }
+      if (pick < 0) pick = visits.length - 1;
+      setCardPatient(patient);
+      setCardVisits(visits);
+      setCardSaved(saved);
+      setCardPick(pick);
+      const done = visits[pick].entry_date && saved.has(visits[pick].entry_date as string);
+      applyVisit(visits[pick], patient, [
+        visits.length > 1 ? `${visits.length} visits were found on this card; the one shown is picked below.` : '',
+        done ? 'This date is already entered for this OP number.' : '',
+      ].filter(Boolean).join(' '));
+    } catch (e) {
+      setMsg({ kind: 'err', text: (e as Error).message });
+    } finally {
+      setCardBusy(false);
+    }
   }
 
   const canPickUnit = profile?.role === 'coordinator';
@@ -258,6 +374,7 @@ function EntryForm() {
       treatments,
       treatment_other: treatments.includes(OTHER_TREATMENT_CODE) && treatmentOther.trim() ? treatmentOther.trim() : null,
       remarks: remarks.trim() || null,
+      participant_code: participantCode.trim() || null,
     };
   }
 
@@ -344,8 +461,12 @@ function EntryForm() {
     let queued = false;
 
     if (navigator.onLine) {
-      const { error } = await sb.from('entries').insert(full);
-      if (!error) saved = true;
+      const { data: ins, error } = await sb.from('entries').insert(full).select('participant_code');
+      if (!error) {
+        saved = true;
+        const c = (ins as { participant_code: string | null }[] | null)?.[0]?.participant_code;
+        if (c) setSavedCode({ code: c, name: name.trim() });
+      }
       else if (isNetworkError(error)) {
         enqueue(full);
         queued = true;
@@ -372,7 +493,11 @@ function EntryForm() {
       setMsg({ kind: 'warn', text: `No connection. Saved on this phone${who}. It uploads automatically when you are back online.` });
     }
 
+    if (!saved) setSavedCode(null);
     setSavedCount((c) => c + 1);
+    setParticipantCode('');
+    setCardPhotos([]);
+    if (cardVisits.length) setCardSaved((c) => new Set(c).add(row.entry_date));
     // Reset per-person fields, keep date / unit / doctor / venue / event / sporting event.
     setName('');
     setAge('');
@@ -405,8 +530,60 @@ function EntryForm() {
   return (
     <form onSubmit={submit} noValidate>
       {isEdit && <div className="msg warn">Editing an existing entry. Changes are recorded in the audit log.</div>}
+      {savedCode && (
+        <div className="card" style={{ borderColor: 'var(--green)', borderWidth: 2, textAlign: 'center' }}>
+          <p style={{ margin: 0 }}>Participant ID{savedCode.name ? ` for ${savedCode.name}` : ''}</p>
+          <p style={{ fontSize: 32, fontWeight: 800, margin: '4px 0', letterSpacing: 1 }}>{savedCode.code}</p>
+          <p className="hint" style={{ margin: 0 }}>Write this on the OP card for future reference.</p>
+          <p style={{ marginTop: 8 }}><Link href={`/history?code=${savedCode.code}`}>View history</Link> · <button type="button" className="linkbtn" onClick={() => setSavedCode(null)}>Dismiss</button></p>
+        </div>
+      )}
       {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
       {savedCount > 0 && <p className="hint">{savedCount} saved in this session.</p>}
+
+      {!isEdit && (
+        <div className="card">
+          <h2>Scan an OP card</h2>
+          <p className="hint" style={{ marginTop: 0 }}>Photograph the card (and its back if follow-ups are written there). Then press “Read card”. The form fills in and you check it before saving.</p>
+          <div style={{ display: 'grid', gap: 10, marginTop: 8 }}>
+            <button type="button" className="btn alt" disabled={cardBusy || cardPhotos.length >= 2} onClick={() => camRef.current?.click()}>📷 Take photo ({cardPhotos.length}/2)</button>
+            <button type="button" className="btn alt" disabled={cardBusy || cardPhotos.length >= 2} onClick={() => galRef.current?.click()}>🖼️ Choose from gallery / files</button>
+          </div>
+          <input ref={camRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => { addCardPhotos(e.target.files); e.target.value = ''; }} aria-label="Take an OP card photo" />
+          <input ref={galRef} type="file" accept="image/*" multiple hidden onChange={(e) => { addCardPhotos(e.target.files); e.target.value = ''; }} aria-label="Choose OP card photos" />
+          {cardPhotos.map((src, i) => (
+            <div key={i} className="row" style={{ margin: '8px 0' }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={src} alt={i === 0 ? 'Card front' : 'Card back'} style={{ width: 70, height: 70, objectFit: 'cover', borderRadius: 8, flex: 'none' }} />
+              <span style={{ flex: '1 1 120px' }}>{i === 0 ? 'Photo 1 (front)' : 'Photo 2 (back)'}</span>
+              <button type="button" className="btn alt small danger" disabled={cardBusy} onClick={() => setCardPhotos((c) => c.filter((_, k) => k !== i))}>Remove</button>
+            </div>
+          ))}
+          {cardPhotos.length > 0 && (
+            <button type="button" className="btn" style={{ marginTop: 8 }} disabled={cardBusy} onClick={readCard}>{cardBusy ? 'Reading… about 10–30 seconds' : 'Read card'}</button>
+          )}
+          {cardVisits.length > 1 && cardPatient && (
+            <div style={{ marginTop: 12 }}>
+              <b>Visits found on this card</b>
+              <p className="hint" style={{ marginTop: 2 }}>Tap “Use” to fill the form with a different visit.</p>
+              {cardVisits.map((v, i) => {
+                const done = !!v.entry_date && cardSaved.has(v.entry_date);
+                return (
+                  <div key={i} className="row" style={{ margin: '6px 0', padding: 8, border: i === cardPick ? '2px solid var(--green)' : '1px solid var(--line)', borderRadius: 8 }}>
+                    <span style={{ flex: '1 1 180px' }}>
+                      <b>{v.entry_date || 'No date (today?)'}</b> · {ENCOUNTERS.find((x) => x.value === v.encounter_type)?.label ?? '—'}
+                      <br /><small>{[v.injury_other || v.injury, v.treatments.length ? `${v.treatments.length} treatment(s)` : ''].filter(Boolean).join(' · ') || '—'}</small>
+                      {done && <span className="badge synced" style={{ marginLeft: 6 }}>already entered</span>}
+                    </span>
+                    <button type="button" className="btn alt small" style={{ flex: 'none' }} disabled={i === cardPick} onClick={() => { setCardPick(i); applyVisit(v, cardPatient, done ? 'This date is already entered for this OP number.' : ''); }}>{i === cardPick ? 'Selected' : 'Use'}</button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+          {cardBusy && <p className="hint">Reading the card…</p>}
+        </div>
+      )}
 
       {!isEdit && (
         <div className="card">
@@ -414,7 +591,7 @@ function EntryForm() {
           <input
             value={prevQuery}
             onChange={(e) => setPrevQuery(e.target.value)}
-            placeholder="Type name, OP number or phone"
+            placeholder="Type name, OP number, phone or SA ID"
             autoComplete="off"
             aria-label="Search previous participants"
           />
@@ -425,7 +602,7 @@ function EntryForm() {
                 <button type="button" key={i} className="listbtn" onClick={() => usePrevious(p)}>
                   <b>{p.patient_name || '(no name)'}</b>
                   <span>
-                    {[p.age, p.sex, p.op_number && `OP ${p.op_number}`, p.sporting_event, p.unit_name].filter(Boolean).join(' · ')}
+                    {[p.participant_code, p.age, p.sex, p.op_number && `OP ${p.op_number}`, p.sporting_event, p.unit_name].filter(Boolean).join(' · ')}
                   </span>
                 </button>
               ))}

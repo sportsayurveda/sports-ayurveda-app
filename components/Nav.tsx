@@ -13,6 +13,7 @@ export default function Nav() {
     ['/entry', 'New entry'],
     ['/scan', 'Scan register'],
     ['/entries', 'Entries'],
+    ['/history', 'History'],
     ['/dashboard', 'Dashboard'],
     ['/reports', 'Reports'],
   ];

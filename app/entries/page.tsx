@@ -236,7 +236,7 @@ export default function EntriesPage() {
         <table>
           <thead>
             <tr>
-              <th>Date</th><th>Name</th><th>Age/Sex</th><th>OP no.</th>
+              <th>Date</th><th>ID</th><th>Name</th><th>Age/Sex</th><th>OP no.</th>
               {isCoord && <th>Phone</th>}
               <th>Encounter</th><th>Injury</th><th>Outcome</th><th>Treatments / conditioning</th><th>Unit</th><th>Sheet</th><th></th>
             </tr>
@@ -245,6 +245,7 @@ export default function EntriesPage() {
             {visible.map((r) => (
               <tr key={r.id} className={r.deleted_at ? 'deleted' : ''}>
                 <td>{r.entry_date}</td>
+                <td>{r.participant_code ? <Link href={`/history?code=${r.participant_code}`}>{r.participant_code}</Link> : '—'}</td>
                 <td>{r.patient_name || '—'}<br /><small>{r.category}</small></td>
                 <td>{[r.age, r.sex].filter((v) => v != null && v !== '').join(' / ') || '—'}</td>
                 <td>{r.op_number || '—'}</td>
@@ -270,7 +271,7 @@ export default function EntriesPage() {
                 </td>
               </tr>
             ))}
-            {!visible.length && <tr><td colSpan={isCoord ? 12 : 11}>{busy ? 'Loading…' : 'No entries for this selection.'}</td></tr>}
+            {!visible.length && <tr><td colSpan={isCoord ? 13 : 12}>{busy ? 'Loading…' : 'No entries for this selection.'}</td></tr>}
           </tbody>
         </table>
       </div>

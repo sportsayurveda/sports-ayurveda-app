@@ -36,6 +36,7 @@ export async function pushEntries(admin: SupabaseClient, rows: Row[]): Promise<{
     outcome: r.outcome ?? '',
     deleted: r.deleted_at ? 'yes' : '',
     updated_at: r.updated_at ?? '',
+    participant_code: r.participant_code ?? '',
   }));
   const ids = rows.map((r) => r.id as string);
 

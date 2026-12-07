@@ -8,6 +8,7 @@ import { CATEGORIES, ENCOUNTERS, INJURY_REGIONS, OUTCOMES, SEXES, TREATMENTS, is
 import { normalisePhone, todayIST } from '@/lib/format';
 import { pushSyncIds, saveEntryRows } from '@/lib/saveEntries';
 import type { CleanRow } from '@/lib/scanSchema';
+import { toJpeg } from '@/lib/imageShrink';
 
 const SESSION_KEY = 'sa_session_v1';
 
@@ -16,41 +17,8 @@ type SRow = {
   id: string; include: boolean; uncertain: boolean; note: string; dup: boolean;
   patient_name: string; age: string; sex: string; op_number: string; phone: string; category: string;
   sporting_event: string; encounter_type: EncounterType; body_region: string; injury: string; injury_other: string;
-  outcome: string; treatments: number[]; treatment_other: string; remarks: string; entry_date: string;
+  outcome: string; treatments: number[]; treatment_other: string; remarks: string; entry_date: string; participant_code: string;
 };
-
-// Shrinks a phone photo so it uploads quickly and stays under the server size limit.
-async function toJpeg(file: File): Promise<string> {
-  let source: ImageBitmap | HTMLImageElement;
-  let w: number, h: number;
-  try {
-    source = await createImageBitmap(file);
-    w = source.width; h = source.height;
-  } catch {
-    const url = URL.createObjectURL(file);
-    source = await new Promise<HTMLImageElement>((res, rej) => {
-      const i = new Image();
-      i.onload = () => res(i);
-      i.onerror = () => rej(new Error('This photo could not be opened. Use a JPEG or PNG photo.'));
-      i.src = url;
-    });
-    w = source.naturalWidth; h = source.naturalHeight;
-  }
-  let max = 2000;
-  let quality = 0.85;
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const scale = Math.min(1, max / Math.max(w, h));
-    const c = document.createElement('canvas');
-    c.width = Math.round(w * scale);
-    c.height = Math.round(h * scale);
-    c.getContext('2d')!.drawImage(source, 0, 0, c.width, c.height);
-    const out = c.toDataURL('image/jpeg', quality);
-    if (out.length < 3_500_000) return out;
-    max = Math.round(max * 0.8);
-    quality = Math.max(0.6, quality - 0.08);
-  }
-  throw new Error('The photo is too large even after shrinking.');
-}
 
 const blankRow = (r: CleanRow, defaultEnc: EncounterType): SRow => {
   const enc = (r.encounter_type as EncounterType) || defaultEnc;
@@ -76,6 +44,7 @@ const blankRow = (r: CleanRow, defaultEnc: EncounterType): SRow => {
     treatment_other: r.treatment_other ?? '',
     remarks: r.remarks ?? '',
     entry_date: r.entry_date ?? '',
+    participant_code: r.participant_code ?? '',
   };
 };
 
@@ -99,6 +68,7 @@ export default function ScanPage() {
   const [open, setOpen] = useState<Record<string, boolean>>({});
   const camRef = useRef<HTMLInputElement>(null);
   const galRef = useRef<HTMLInputElement>(null);
+  const [issued, setIssued] = useState<{ name: string; code: string }[]>([]);
   const [layoutNotes, setLayoutNotes] = useState<string[]>([]);
 
   useEffect(() => {
@@ -266,6 +236,7 @@ export default function ScanPage() {
         treatments: r.treatments,
         treatment_other: r.treatments.includes(20) && r.treatment_other.trim() ? r.treatment_other.trim() : null,
         remarks: r.remarks.trim() || null,
+        participant_code: r.participant_code.trim() || null,
       };
     });
 
@@ -275,6 +246,10 @@ export default function ScanPage() {
       return setMsg({ kind: 'err', text: `Not saved: ${res.error}. Nothing from the failed batch was kept; fix the problem and try again.` });
     }
     const synced = await pushSyncIds(res.saved);
+    try {
+      const { data: codes } = await getSupabase().from('entries').select('id, patient_name, participant_code').in('id', res.saved);
+      setIssued(((codes ?? []) as { patient_name: string | null; participant_code: string | null }[]).filter((c) => c.participant_code).map((c) => ({ name: c.patient_name || '(no name)', code: c.participant_code as string })));
+    } catch {}
     const savedSet = new Set([...res.saved, ...payload.filter(() => res.queued > 0).map((p) => p.id)]);
     setRows((rs) => rs.filter((r) => !(r.include && savedSet.has(r.id))));
     setPages([]);
@@ -298,6 +273,13 @@ export default function ScanPage() {
   return (
     <div>
       {msg && <div className={`msg ${msg.kind}`}>{msg.text}</div>}
+      {issued.length > 0 && (
+        <div className="card" style={{ borderColor: 'var(--green)', borderWidth: 2 }}>
+          <h2>Participant IDs — write these on the OP cards</h2>
+          {issued.map((c, k) => <p key={k} style={{ margin: '4px 0' }}><b>{c.code}</b> · {c.name}</p>)}
+          <button type="button" className="btn alt small" style={{ marginTop: 8 }} onClick={() => setIssued([])}>Dismiss</button>
+        </div>
+      )}
 
       <div className="card">
         <h2>Scan the day’s register</h2>

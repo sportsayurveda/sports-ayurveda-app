@@ -27,6 +27,7 @@ export const EXTRACT_TOOL = {
         items: {
           type: 'object',
           properties: {
+            participant_code: { type: 'string', description: 'Sports Ayurveda central ID if written (format SA-000123).' },
             entry_date: { type: 'string', description: 'This row\'s own date as YYYY-MM-DD, only if the register has a date per row.' },
             patient_name: { type: 'string' },
             age: { type: 'string', description: 'Digits only.' },
@@ -52,7 +53,20 @@ export const EXTRACT_TOOL = {
   },
 };
 
-export function buildSystemPrompt(today: string) {
+export type ScanMode = 'register' | 'card';
+
+const CARD_RULES = `
+THIS IMAGE IS ONE PATIENT'S OP (out-patient) CARD, NOT A REGISTER PAGE. It belongs to a single person. You may be given two photos: the front and the back of the same card.
+- The printed header gives the patient details (name, age, sex, OP / registration / UHID number, phone). Repeat the same patient details in every row.
+- Handwritten notes are VISITS. The first visit is usually written first; follow-up visits are written below it, beside it, or on the back, each with a DATE written at the side or above (often just day/month, like 12/11 or 12-11). Return ONE ROW PER VISIT, oldest first, with that visit's own date in entry_date (day/month/year, India order; if the year is missing use the year printed on the card, otherwise the year of today's date).
+- Visits are separated by their dates, by ruled lines, or by blank space. Two lines under one date belong to the same visit. If there is only one handwritten block, return one row.
+- encounter_type: the oldest visit on the card is new_case unless the card says otherwise; later visits are follow_up. A printed title such as "OUT PATIENT RECORD (Follow Up)" means the visit being registered today is a follow_up.
+- A handwritten block with no date that comes after dated ones is probably today's visit: give it no entry_date.
+- Cards often have printed labelled boxes (Name, Age/Sex, OP No, Complaints, Diagnosis, Treatment). Match labels to fields. Complaints (c/o) and diagnosis words go to the injury fields; treatment or medicine words go to treatments_written. A numbered list under one visit is that visit's treatments.
+- Do not fill category, sporting_event or outcome unless the card states them.
+`;
+
+export function buildSystemPrompt(today: string, mode: ScanMode = 'register') {
   const regions = Object.entries(INJURY_REGIONS)
     .map(([r, list]) => `- ${r}: ${list.join(', ')}`)
     .join('\n');
@@ -63,6 +77,7 @@ Today's date is ${today}.
 REGISTERS HAVE NO STANDARD FORMAT. Every unit keeps its own style, so work out the layout yourself:
 1. First study the whole page. Use the column headings to decide what each column is. If there are no headings, decide from the content: a 10-digit number starting 6-9 is a phone number; a small number (3-90) next to a name is an age; M / F / Male / Female is sex; a short code or number (often with a slash or prefix, shorter than a phone number) under a heading like OP / Reg / Card is the OP number; anatomical words and sports-injury terms are the diagnosis; therapy words are treatments. A serial number (Sl.No) is NOT an OP number unless its column is headed OP / Reg / Hospital no.
 2. Combined cells are common: "23/M", "M 23", "Rahul K, 21 M", "Sunil (football)". Split them into the right fields.
+2b. Printed hospital forms: ages like "62Y 6M 7D / M" mean age 62 and sex Male. A title such as "OUT PATIENT RECORD (Follow Up)" means encounter_type follow_up. The date of THIS visit is "Date of Registration" or the visit date; "Last Visit Date" is an EARLIER visit and must not be used as entry_date. A registration / UHID / OP number goes in op_number; if both a "Registration No (UHID)" and a separate department number are printed, use the UHID. Ignore hospital name, address, doctor name, token, room and fee.
 3. Details written once for the whole page (date, venue, event / meet name, sport) go in the page-level fields, not on every row. Date format in India is day/month/year; always output YYYY-MM-DD. If a date has no year, use the year of today's date.
 4. Ditto marks (", 〃, do, same, a vertical line or arrow) mean "same as the row above": copy that value down.
 5. A row can run over two lines, and notes may be squeezed into margins or between lines: attach them to the nearest row. Skip headings, totals, blank lines and crossed-out rows.
@@ -75,6 +90,7 @@ FILLING THE FIELDS (use logic, but never invent):
 - NEVER make up data that is not implied by the page: names, ages, phone numbers, OP numbers and above all treatment OUTCOMES. Leave those out when not written. Never assume someone is cured.
 - encounter_type: new_case (new patient / first visit / injury), follow_up (F/U, review, repeat, dressing change, "again"), pre_event (pre-event / pre-match / warm-up conditioning), post_event (post-event / recovery / cool-down). If the whole register is a conditioning register, use that for every row. If nothing says, leave it out.
 - For pre_event / post_event rows do not set body_region, injury or outcome. Put what was done under treatments.
+- participant_code: only if an ID like SA-000123 is written on the card or row; never invent one.
 - category (player level): ${CATEGORIES.join(', ')}.
 - body_region and injury: choose from the lists below. If the written diagnosis is not clearly one of the listed injuries, give the written words in "injury" and the best body_region.
 - treatments: give the numbers of the treatments the register shows, using this numbering. Also copy the written treatment words into treatments_written.
@@ -82,7 +98,8 @@ ${treatments}
 - outcome, only if the register states one, as exactly one of:
 ${OUTCOMES.map((o) => `  ${o}`).join('\n')}
 
-Before the rows, fill layout_notes with one or two sentences on how you read the columns (for example: "Columns: Sl no, Name, Age/Sex, OP no, Phone, Diagnosis, Treatment. Event and venue are written at the top.").
+${mode === 'card' ? CARD_RULES : ''}
+Before the rows, fill layout_notes with one or two sentences on how you read the columns (for example: "Columns: Sl no, Name, Age/Sex, OP no, Phone, Diagnosis, Treatment. Event and venue are written at the top." or, for a card, which labelled boxes you found).
 
 Body regions and their injuries:
 ${regions}`;
@@ -93,7 +110,7 @@ export function jsonShapeText() {
   return `Reply with ONLY one JSON object, no other text and no code fences, in exactly this shape (leave out any key whose value is not on the page):
 {"layout_notes": "how you read the columns", "register_date": "YYYY-MM-DD", "venue": "", "event": "", "sporting_event": "",
  "rows": [
-  {"entry_date": "YYYY-MM-DD", "patient_name": "", "age": "23", "sex": "Male|Female|Other", "op_number": "", "phone": "",
+  {"participant_code": "SA-000123 if written", "entry_date": "YYYY-MM-DD", "patient_name": "", "age": "23", "sex": "Male|Female|Other", "op_number": "", "phone": "",
    "category": "${CATEGORIES.join('|')}", "sporting_event": "", "encounter_type": "new_case|follow_up|pre_event|post_event",
    "body_region": "one of the region names above", "injury": "", "outcome": "one of the allowed outcome values",
    "treatments": [1, 2], "treatments_written": "", "remarks": "", "uncertain": false, "uncertain_note": ""}
@@ -105,6 +122,7 @@ export function jsonShapeText() {
 // ---------------------------------------------------------------------------
 export type CleanRow = {
   entry_date?: string;
+  participant_code?: string;
   patient_name?: string;
   age?: number;
   sex?: string;
@@ -328,6 +346,8 @@ export function sanitizeRow(raw: Record<string, unknown>, today = new Date().toI
 
   const out: CleanRow = { treatments: [], uncertain: false };
   out.patient_name = str(raw.patient_name);
+  const pc = /SA\s*-?\s*(\d{1,6})/i.exec(str(raw.participant_code, 30) ?? '');
+  if (pc) out.participant_code = 'SA-' + pc[1].padStart(6, '0');
   out.op_number = str(raw.op_number, 50);
   out.sporting_event = str(raw.sporting_event, 100);
   out.remarks = str(raw.remarks, 500);

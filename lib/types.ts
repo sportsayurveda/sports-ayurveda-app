@@ -3,6 +3,7 @@ export type Entry = {
   entry_date: string;
   unit_id: number;
   unit_name: string;
+  participant_code: string | null;
   doctor: string | null;
   venue: string | null;
   event: string | null;

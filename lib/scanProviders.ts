@@ -1,4 +1,4 @@
-import { EXTRACT_TOOL, buildSystemPrompt, jsonShapeText } from './scanSchema';
+import { EXTRACT_TOOL, buildSystemPrompt, jsonShapeText, type ScanMode } from './scanSchema';
 
 export type PageInfo = { register_date: string | null; venue?: string; event?: string; sporting_event?: string; layout_notes?: string };
 export type RawRead = { rows: unknown[]; register_date: string | null; truncated: boolean; page: PageInfo };
@@ -24,15 +24,18 @@ const left = (deadline: number) => Math.max(1000, deadline - Date.now() - 2000);
 // ---------------- Gemini (free tier available) ----------------
 // Tries each model in turn: a missing model (404) or a used-up free quota (429 / 503) moves on to the next one.
 // For each model it first asks for schema-checked JSON, then falls back to plain JSON if Google rejects that field.
+type Img = { mime: string; data: string };
+
 export async function readWithGemini(
-  image: { mime: string; data: string },
+  image: Img | Img[],
   apiKey: string,
   models: string[],
   deadline: number,
   today: string,
-  f: FetchLike = fetch
+  f: FetchLike = fetch,
+  mode: ScanMode = 'register'
 ): Promise<RawRead> {
-  const system = `${buildSystemPrompt(today)}\n\n${jsonShapeText()}`;
+  const system = `${buildSystemPrompt(today, mode)}\n\n${jsonShapeText()}`;
   const body = (generationConfig: Record<string, unknown>) =>
     JSON.stringify({
       system_instruction: { parts: [{ text: system }] },
@@ -40,8 +43,8 @@ export async function readWithGemini(
         {
           role: 'user',
           parts: [
-            { inline_data: { mime_type: image.mime, data: image.data } },
-            { text: 'Transcribe every row of this register page and reply with the JSON object.' },
+            ...([] as Img[]).concat(image).map((im) => ({ inline_data: { mime_type: im.mime, data: im.data } })),
+            { text: mode === 'card' ? 'Read this OP card and reply with the JSON object containing one row.' : 'Transcribe every row of this register page and reply with the JSON object.' },
           ],
         },
       ],
@@ -165,12 +168,13 @@ export function parseJsonLoose(raw: string): { rows?: unknown[]; register_date?:
 
 // ---------------- Claude (paid) ----------------
 export async function readWithClaude(
-  image: { mime: string; data: string },
+  image: Img | Img[],
   apiKey: string,
   model: string,
   deadline: number,
   today: string,
-  f: FetchLike = fetch
+  f: FetchLike = fetch,
+  mode: ScanMode = 'register'
 ): Promise<RawRead> {
   let res: Response;
   try {
@@ -180,15 +184,15 @@ export async function readWithClaude(
       body: JSON.stringify({
         model,
         max_tokens: 8000,
-        system: buildSystemPrompt(today),
+        system: buildSystemPrompt(today, mode),
         tools: [EXTRACT_TOOL],
         tool_choice: { type: 'tool', name: EXTRACT_TOOL.name },
         messages: [
           {
             role: 'user',
             content: [
-              { type: 'image', source: { type: 'base64', media_type: image.mime, data: image.data } },
-              { type: 'text', text: 'Transcribe every row of this register page by calling record_register_rows.' },
+              ...([] as Img[]).concat(image).map((im) => ({ type: 'image', source: { type: 'base64', media_type: im.mime, data: im.data } })),
+              { type: 'text', text: mode === 'card' ? 'Read this OP card by calling record_register_rows with one row.' : 'Transcribe every row of this register page by calling record_register_rows.' },
             ],
           },
         ],
